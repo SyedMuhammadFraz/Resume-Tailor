@@ -1,0 +1,26 @@
+Full Stack Engineer
+Brightwater Health (made-up company) - Remote, US
+
+Brightwater Health makes scheduling software for clinics. We are looking for a Full Stack Engineer to join our patient access team.
+
+What you will do
+- Build and maintain web applications in React and TypeScript
+- Design and develop REST APIs in Node.js
+- Improve application performance and reliability
+- Write automated tests and take part in code reviews
+- Join the on-call rotation for production services
+
+What you need
+- 4+ years of experience in software development
+- Strong TypeScript and React skills
+- Experience building REST APIs with Node.js
+- Solid knowledge of PostgreSQL
+- Experience with Kubernetes in production
+- Bachelor's degree in Computer Science or a related field
+
+Nice to have
+- Experience with AWS
+- GraphQL
+- Docker
+
+We offer health insurance, a home office budget and 25 days of paid leave.

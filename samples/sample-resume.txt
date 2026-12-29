@@ -1,0 +1,38 @@
+Jordan Avery
+Software Engineer
+jordan.avery@example.com | (555) 010-0142 | Columbus, OH | github.com/example-jordan
+
+SUMMARY
+Software engineer who builds web applications and the services behind them, mostly for logistics and retail teams.
+
+SKILLS
+Languages: JavaScript, TypeScript, Python, SQL
+Tools: React, Node.js, PostgreSQL, Docker, Git, Redis, Jest, Photoshop
+
+EXPERIENCE
+
+Software Engineer, Northwind Freight - Columbus, OH
+March 2021 - Present
+- Built a shipment tracking dashboard in React and TypeScript used by 140 dispatchers
+- Wrote Node.js services that import carrier updates into PostgreSQL
+- Reduced dashboard load time from 6 seconds to 2 seconds by caching queries in Redis
+- Added Jest tests for the billing module and fixed bugs reported by the support team
+- Took part in the on-call rotation for the tracking services
+
+Junior Web Developer, Maple & Pine Retail - Dayton, OH
+June 2018 - February 2021
+- Maintained the online store's product pages in JavaScript and PHP
+- Helped move the store's nightly stock import from spreadsheets to a Python script
+- Designed banner images for seasonal sales in Photoshop
+
+PROJECTS
+
+Trail Notes
+A small app for logging hikes, built with React and Node.js.
+- Deployed the app with Docker on a rented server
+
+EDUCATION
+B.S. in Computer Science, Example State University, 2014 - 2018
+
+CERTIFICATIONS
+Certified ScrumMaster, Scrum Alliance, 2022
