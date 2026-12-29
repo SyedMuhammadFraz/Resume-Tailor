@@ -1,17 +1,18 @@
-import { buildChanges, outputProblem } from "@/lib/core/changes";
+import { buildChanges, buildResume, keepDecisions, outputProblem } from "@/lib/core/changes";
 import { totalYears } from "@/lib/core/dates";
-import { sourceMap } from "@/lib/core/factcheck";
+import { sourceMap, withoutFlagged } from "@/lib/core/factcheck";
 import { clean } from "@/lib/core/match";
-import type { Fact, Job, Requirement, Resume, Version } from "@/lib/core/types";
+import { findGaps, scoreVersion, type VersionScore } from "@/lib/core/raise";
+import type { Fact, Item, Job, Requirement, Resume, Version } from "@/lib/core/types";
 import { callClaude } from "./claude";
 import { UserError } from "./errors";
-import { PARSE_JOB, PARSE_RESUME, TAILOR } from "./prompts";
+import { PARSE_JOB, PARSE_RESUME, RAISE, TAILOR } from "./prompts";
 import { ParsedJobSchema, ParsedResumeSchema, TailorSchema, type ParsedJob, type ParsedResume } from "./schemas";
 import { newId } from "./store";
 
 const squash = (s: string) => clean(s).toLowerCase().replace(/[^\p{L}\p{N}+#%$]/gu, "");
 /** Stops pasted text from closing its own wrapper tag. */
-const wrap = (tag: string, s: string) => `<${tag}>\n${s.replaceAll(`</${tag}`, `< /${tag}`)}\n</${tag}>`;
+export const wrap = (tag: string, s: string) => `<${tag}>\n${s.replaceAll(`</${tag}`, `< /${tag}`)}\n</${tag}>`;
 
 // ---------- Resume ----------
 
@@ -103,11 +104,11 @@ export function toJob(p: ParsedJob, text: string, asOf: string): { job: Job; war
   };
 }
 
-export async function parseJob(text: string) {
+export async function parseJob(text: string, effort: "low" | "medium" = "medium") {
   if (text.trim().length < 100) throw new UserError("That is too short to be a job description. Paste the full text.");
   if (text.length > 60000) throw new UserError("That text is too long. Paste only the job description.");
   const parsed = await callClaude({
-    system: PARSE_JOB, user: wrap("job_description", text), schema: ParsedJobSchema, effort: "medium",
+    system: PARSE_JOB, user: wrap("job_description", text), schema: ParsedJobSchema, effort,
     check: (d) => (d.requiredSkills.length + d.preferredSkills.length + d.responsibilities.length ? null : "no requirements were found in the text"),
   });
   return toJob(parsed, text, new Date().toISOString().slice(0, 10));
@@ -136,4 +137,43 @@ export async function tailor(base: Resume, facts: Fact[], job: Job): Promise<Ver
   });
   const sources = new Set(sourceMap(base, facts).keys());
   return { id: newId(), createdAt: new Date().toISOString(), base, facts, changes: buildChanges(out, base, sources), questions: out.questions.slice(0, 5) };
+}
+
+// ---------- Raising the score ----------
+
+export function raiseInput(v: Version, job: Job, { score, issues }: VersionScore): string {
+  const accepted = withoutFlagged(v, issues);
+  const current = buildResume(accepted);
+  const byId = new Map(accepted.changes.map((c) => [c.id, c]));
+  // A line the person restored has no change behind it, so it stands for itself.
+  const line = ({ id, text }: Item) => ({ text, replaces: byId.get(id)?.replaces ?? [id], sources: byId.get(id)?.sources ?? [id] });
+  const single = (section: "headline" | "summary") => {
+    const c = accepted.changes.find((x) => x.section === section && x.state !== "rejected");
+    return { text: current[section], replaces: [section], sources: c?.sources ?? [section] };
+  };
+  const entries = (list: { id: string; bullets: Item[] }[]) => list.map((e) => ({ entryId: e.id, bullets: e.bullets.map(line) }));
+  const json = (tag: string, value: unknown) => wrap(tag, JSON.stringify(value, null, 1));
+  return [
+    tailorInput(v.base, v.facts, job),
+    json("draft", { headline: single("headline"), summary: single("summary"), skills: current.skills.map(line), experience: entries(current.experience), projects: entries(current.projects) }),
+    json("not_shown_yet", findGaps(v, current, score).map((g) => ({ asked: g.requirement.wording, kind: g.requirement.kind, points: g.worth, now: g.now, phrases: g.phrases }))),
+    json("other_tips", score.categories.filter((c) => c.key === "title" || c.key === "structure").flatMap((c) => c.tips)),
+    json("flagged", v.changes.filter((c) => issues[c.id]).map((c) => ({ entryId: c.entryId, text: c.text, sources: c.sources, problems: issues[c.id].map((i) => i.message) }))),
+    json("rejected", v.changes.filter((c) => c.state === "rejected" && c.text).map((c) => ({ entryId: c.entryId, text: c.text }))),
+  ].join("\n\n");
+}
+
+/** One more pass over a tailored version with today's answers. Returns null if it did not come out better. */
+export async function raise(earlier: Version, facts: Fact[], job: Job): Promise<Version | null> {
+  const v = { ...earlier, facts };
+  const before = scoreVersion(v, job);
+  const out = await callClaude({
+    system: RAISE, user: raiseInput(v, job, before), schema: TailorSchema, effort: "medium",
+    check: (d) => outputProblem(d, v.base),
+  });
+  const sources = new Set(sourceMap(v.base, facts).keys());
+  const next: Version = { id: newId(), createdAt: new Date().toISOString(), base: v.base, facts, changes: keepDecisions(buildChanges(out, v.base, sources), v.changes), questions: out.questions.slice(0, 5) };
+  const after = scoreVersion(next, job);
+  const better = after.score.total > before.score.total || (after.score.total === before.score.total && after.flagged < before.flagged);
+  return better ? next : null;
 }

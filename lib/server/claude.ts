@@ -11,6 +11,8 @@ type Call<S extends z.ZodType> = {
   user: string;
   schema: S;
   effort: "low" | "medium" | "high";
+  /** Lets Claude search the web. Only Claude Code can do this here, so it is used even if there is an API key. */
+  webSearch?: boolean;
   /** Returns a problem if the reply fits the schema but still cannot be used. */
   check?: (data: z.infer<S>) => string | null;
 };
@@ -19,14 +21,14 @@ type Call<S extends z.ZodType> = {
 export const claudeSource = (): "api" | "local" | null => (process.env.ANTHROPIC_API_KEY ? "api" : findClaude() ? "local" : null);
 
 /** Asks Claude for structured data. A reply that fails validation is requested once more. */
-export async function callClaude<S extends z.ZodType>({ system, user, schema, effort, check }: Call<S>): Promise<z.infer<S>> {
+export async function callClaude<S extends z.ZodType>({ system, user, schema, effort, webSearch, check }: Call<S>): Promise<z.infer<S>> {
   // Only the schema is passed on. With the SDK's own parser attached, a refusal fails as bad JSON before its reason can be read.
   const { type, schema: jsonSchema } = zodOutputFormat(schema);
   let problem = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const answer = claudeSource() === "api"
+    const answer = claudeSource() === "api" && !webSearch
       ? await askApi({ model: MODEL, max_tokens: 64000, system, messages: [{ role: "user", content: user }], output_config: { effort, format: { type, schema: jsonSchema } } })
-      : await askLocal({ model: MODEL, system, user, jsonSchema, effort });
+      : await askLocal({ model: MODEL, system, user, jsonSchema, effort, webSearch });
     if ("problem" in answer) {
       problem = answer.problem;
       continue;

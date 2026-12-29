@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { findForm, formsOf } from "@/lib/core/match";
+import { scoreVersion, TARGET } from "@/lib/core/raise";
 import { scoreResume, type RequirementResult, type Status } from "@/lib/core/score";
 import type { Application, Fact, Resume } from "@/lib/core/types";
 import { api, messageOf, when, type JobSummary } from "./api";
 import { Notice, ScorePanel, Working } from "./ui";
 
 type Open = (step: "job" | "review" | "export", id: string | null, vid: string | null) => void;
-type Props = { resume: Resume; facts: Fact[]; setFacts: (f: Fact[]) => void; app: Application | null; setApp: (a: Application | null) => void; open: Open };
+type Props = { resume: Resume; facts: Fact[]; setFacts: (f: Fact[]) => void; app: Application | null; setApp: (a: Application | null) => void; onRaise: (versionId: string | null) => void; open: Open };
 
 export function JobStep(props: Props) {
   return props.app ? <GapCheck {...props} app={props.app} /> : <JobList {...props} />;
@@ -50,6 +51,7 @@ function JobList({ setApp, open }: Props) {
                   <p className="text-sm text-quiet">Added {when(j.createdAt)}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-sm">
+                  {j.score !== null && <span className="text-quiet">Latest score <b className="font-semibold tabular-nums text-ink">{j.score}</b></span>}
                   {j.versions.map((v, i) => <button key={v.id} className="link" title={when(v.createdAt)} onClick={() => open("export", j.id, v.id)}>Version {i + 1}</button>)}
                   <button className="link" aria-label={`Delete ${j.title}`} onClick={() => { if (confirm(`Delete "${j.title}" and its ${j.versions.length} tailored version(s)?`)) void run("Deleting", async () => { await api.deleteJob(j.id); await load(); }); }}>Delete</button>
                 </div>
@@ -68,11 +70,14 @@ const STATUS: Record<Status, { label: string; look: string }> = {
   matched: { label: "Matched", look: "text-good" },
 };
 
-function GapCheck({ resume, facts, setFacts, app, setApp, open }: Props & { app: Application }) {
+function GapCheck({ resume, facts, setFacts, app, setApp, onRaise, open }: Props & { app: Application }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [naming, setNaming] = useState<{ title: string; company: string } | null>(null);
   const score = useMemo(() => scoreResume(resume, app.job), [resume, app.job]);
+  const latest = app.versions.at(-1);
+  const tailored = useMemo(() => (latest ? scoreVersion(latest, app.job).score.total : null), [latest, app.job]);
+  const canRaise = tailored === null || tailored < TARGET;
 
   async function run(label: string, work: () => Promise<unknown>) {
     setBusy(label);
@@ -117,10 +122,16 @@ function GapCheck({ resume, facts, setFacts, app, setApp, open }: Props & { app:
         </div>
         <aside className="space-y-4 lg:sticky lg:top-4 lg:order-2">
           <ScorePanel score={score} />
-          <button className="btn btn-main w-full" onClick={() => run("Tailoring your resume. This can take a few minutes.", async () => { const r = await api.tailor(app.id); setApp(r.application); open("review", app.id, r.versionId); })}>
-            {app.versions.length ? "Tailor again" : "Tailor my resume"}
+          {latest && <p className="text-center text-sm">Your main resume scores {score.total}. The latest tailored version scores <b className="font-semibold">{tailored}</b>. <button className="link" onClick={() => open("review", app.id, latest.id)}>Open the latest version</button></p>}
+          {canRaise && (
+            <div>
+              <button className="btn btn-main w-full" onClick={() => onRaise(latest?.id ?? null)}>{latest ? `Raise it to ${TARGET}+` : `Tailor and raise to ${TARGET}+`}</button>
+              <p className="mt-1 text-center text-xs text-quiet">Uses only facts you have given. If they are not enough, it stops and shows what is missing.</p>
+            </div>
+          )}
+          <button className={`btn w-full ${canRaise ? "" : "btn-main"}`} onClick={() => run("Tailoring your resume. This can take a few minutes.", async () => { const r = await api.tailor(app.id); setApp(r.application); open("review", app.id, r.versionId); })}>
+            {latest ? "Tailor again from my main resume" : "Tailor my resume"}
           </button>
-          {app.versions.length > 0 && <p className="text-center"><button className="link" onClick={() => open("review", app.id, app.versions.at(-1)!.id)}>Open the latest version</button></p>}
         </aside>
       </div>
     </div>

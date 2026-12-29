@@ -99,6 +99,18 @@ export function buildChanges(out: TailorOutput, base: Resume, knownSources: Set<
   return changes;
 }
 
+/** Applies what the person already decided about the same lines in an earlier version. */
+export function keepDecisions(next: Change[], earlier: Change[]): Change[] {
+  const key = (c: Change) => JSON.stringify([c.section, c.entryId, c.text, c.text === null ? c.replaces : null]);
+  const before = new Map(earlier.map((c) => [key(c), c]));
+  return next.map((c) => {
+    const b = before.get(key(c));
+    if (!b || b.state === "pending") return b?.confirmedText ? { ...c, confirmedText: b.confirmedText } : c;
+    // A line with nothing behind it stays off unless the person confirmed it.
+    return { ...c, state: c.state === "rejected" && !b.confirmedText ? c.state : b.state, confirmedText: b.confirmedText };
+  });
+}
+
 /** The line is word for word what the master resume already says. */
 export function isKept(c: Change, original: Map<string, string>): boolean {
   return c.text === "" || (c.text !== null && c.replaces.length === 1 && original.get(c.replaces[0]) === c.text);

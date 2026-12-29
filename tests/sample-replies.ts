@@ -63,8 +63,9 @@ function tailored(content: string) {
     skills: [...order.map((t) => keep(r.skills.find((s) => s.text === t)!)), { text: "Kubernetes", replaces: [], sources: [now.id], reason: "The job requires it." }],
     experience: [
       { entryId: now.id, bullets: [
-        { text: "Built a shipment tracking dashboard in React and TypeScript used by 500 dispatchers", replaces: [now.bullets[0].id], sources: [now.bullets[0].id], reason: "Shows the main skills in use." },
-        ...facts.filter((f) => f.entryId === now.id).map((f) => ({ text: "Built REST APIs in Node.js for the tracking dashboard", replaces: [], sources: [f.id, now.bullets[1].id], reason: "You confirmed this in the gap check." })),
+        { text: `Built a shipment tracking dashboard in React and TypeScript used by ${content.includes("<draft>") ? 140 : 500} dispatchers`, replaces: [now.bullets[0].id], sources: [now.bullets[0].id], reason: "Shows the main skills in use." },
+        ...facts.filter((f) => f.askedAbout === "GraphQL").map((f) => ({ text: "Added a GraphQL endpoint to the tracking services", replaces: [], sources: [f.id], reason: "You confirmed this in the gap check." })),
+        ...facts.filter((f) => f.askedAbout === "REST APIs").map((f) => ({ text: "Built REST APIs in Node.js for the tracking dashboard", replaces: [], sources: [f.id, now.bullets[1].id], reason: "You confirmed this in the gap check." })),
         { text: "Improved application performance by cutting dashboard load time from 6 seconds to 2 seconds with Redis caching", replaces: [now.bullets[2].id], sources: [now.bullets[2].id], reason: "Uses the job's words for work you did." },
         keep(now.bullets[1]), keep(now.bullets[3]), keep(now.bullets[4]),
       ] },
@@ -76,8 +77,25 @@ function tailored(content: string) {
   };
 }
 
+const lead = (title: string, company: string, url: string, location = "Lahore, Pakistan") => ({ title, company, location, url, posted: "" });
+/** What a web search might bring back: a good post, a closed one, a blocked one, a repeat, and ones that must never be opened. */
+const leads = { jobs: [
+  lead("Full Stack Engineer", "Brightwater Health", "https://jobs.example.com/brightwater/full-stack-engineer?utm_source=x"),
+  lead("Full Stack Developer", "Oldpost Ltd", "https://jobs.example.com/oldpost/full-stack-developer"),
+  lead("Full Stack Developer", "Wallgarden", "https://blocked.example.com/jobs/7"),
+  lead("Full-Stack Engineer", "Brightwater Health", "https://jobs.example.com/brightwater/full-stack-engineer"),
+  lead("Full Stack Developer", "Gonebank", "https://apply.workable.com/gonebank/j/DEAD123/"),
+  lead("Full Stack Developer", "Someone", "https://www.linkedin.com/jobs/view/1"),
+  lead("Full Stack Developer", "Trick", "javascript:alert(1)"),
+  lead("Senior Full Stack Engineer", "Bigco", "https://jobs.example.com/bigco/senior"),
+], boards: ["https://boards.greenhouse.io/citysoft", "not a link"] };
+const email = { subject: "Full Stack Engineer: React and Node.js developer", body: "I am applying for the Full Stack Engineer role at Brightwater Health. I build web applications in React and TypeScript.\n\nAt Northwind Freight I built a shipment tracking dashboard used by 140 dispatchers, and I ran it on Kubernetes.\n\nMy resume is attached. Could we have a short call next week?" };
+
 export function sampleReply(body: { messages: { content: string }[] }) {
   const content = body.messages[0].content;
+  if (content.startsWith("<search>")) return { json: leads };
+  if (content.startsWith("<company>")) return { json: { company: "Brightwater Health", website: "https://brightwater.example.com", pages: ["https://brightwater.example.com/careers", "https://elsewhere.example.org/careers"] } };
+  if (content.includes("\n<about>\n")) return { json: content.includes("<earlier_email>") ? { subject: `Re: ${email.subject}`, body: "I wrote last week about the Full Stack Engineer role. I have also added Jest tests for a billing module. I would still be glad to talk if the role is open." } : email };
   if (content.startsWith("<resume_text>")) return { json: parsedResume };
   if (content.startsWith("<job_description>")) return { json: parsedJob };
   return { json: tailored(content) };

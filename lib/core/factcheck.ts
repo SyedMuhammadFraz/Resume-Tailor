@@ -6,14 +6,27 @@ import type { Change, Fact, Job, Resume, Version } from "./types";
 export type IssueKind = "source" | "place" | "number" | "term" | "claim" | "title";
 export type Issue = { kind: IssueKind; message: string };
 
-type Source = { text: string; entryId: string | null; isFact: boolean };
+/** `text` is what counts as evidence. `shown` is everything the person wrote. */
+type Source = { text: string; shown: string; entryId: string | null; isFact: boolean };
+
+const DENIAL = /^\s*no\b|\bno (?:experience|hands-on|real|formal|commercial|professional|production)\b|\b(?:not|never|cannot)\b(?! (?:only|just)\b)|n't\b/i;
+const denies = (s: string) => DENIAL.test(clean(s));
+
+/**
+ * What an answer says the person did do. "I have not used Celery" names Celery but is no evidence of it,
+ * so sentences that deny something are left out, and the name of the requirement then does not count either.
+ */
+function affirmed(f: Fact): string {
+  if (!denies(f.text)) return `${f.requirement} . ${f.text}`;
+  return f.text.split(/(?<=[.!?;])\s+|\n+|,?\s+but\s+/i).filter((s) => s.trim() && !denies(s)).join(" . ");
+}
 
 /** Everything the model is allowed to rely on, by ID. */
 export function sourceMap(base: Resume, facts: Fact[]): Map<string, Source> {
   const m = new Map<string, Source>();
-  const put = (id: string, parts: string[], entryId: string | null, isFact = false) => {
+  const put = (id: string, parts: string[], entryId: string | null) => {
     const text = parts.filter((p) => p.trim()).join(" . ");
-    if (text) m.set(id, { text, entryId, isFact });
+    if (text) m.set(id, { text, shown: text, entryId, isFact: false });
   };
   put("headline", [base.headline], null);
   put("summary", [base.summary], null);
@@ -28,8 +41,8 @@ export function sourceMap(base: Resume, facts: Fact[]): Map<string, Source> {
   }
   base.education.forEach((e) => put(e.id, [e.degree, e.school, e.details, e.start, e.end], null));
   base.certifications.forEach((c) => put(c.id, [c.name, c.issuer, c.date], null));
-  // The person was asked about `requirement` and said yes, so its words count as theirs.
-  facts.forEach((f) => put(f.id, [f.requirement, f.text], f.entryId, true));
+  // The person was asked about `requirement`. If they said yes, its words count as theirs.
+  for (const f of facts) m.set(f.id, { text: affirmed(f), shown: `${f.requirement}: ${f.text}`, entryId: f.entryId, isFact: true });
   return m;
 }
 
@@ -127,7 +140,7 @@ export function checkChange(c: Change, ctx: CheckContext): Issue[] {
   if (c.state === "rejected" || !c.text?.trim() || isKept(c, ctx.original) || c.confirmedText === c.text) return [];
   const issues: Issue[] = [];
   const cited = c.sources.flatMap((s) => ctx.sources.get(s) ?? []);
-  if (!cited.length) issues.push({ kind: "source", message: "This line does not point to any fact you gave." });
+  if (!cited.some((s) => s.text)) issues.push({ kind: "source", message: "This line does not point to any fact you gave." });
   else if (cited.length < c.sources.length) issues.push({ kind: "source", message: "This line points to a fact that does not exist." });
 
   const citedText = cited.map((s) => s.text).join(" | ");

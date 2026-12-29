@@ -11,7 +11,10 @@ export type RequirementResult = {
   credit: number;
   /** What was found and where, in plain words. */
   evidence: string;
+  /** Points the total would gain if this were fully shown. */
+  worth: number;
 };
+type Found = Omit<RequirementResult, "worth">;
 
 export type CategoryKey = "required" | "preferred" | "experience" | "title" | "education" | "structure";
 
@@ -69,7 +72,7 @@ function proofLines(r: Resume): { text: string; where: string }[] {
   ].filter((l) => l.text.trim());
 }
 
-function scoreSkill(req: Requirement, r: Resume, proof: ReturnType<typeof proofLines>): RequirementResult {
+function scoreSkill(req: Requirement, r: Resume, proof: ReturnType<typeof proofLines>): Found {
   const forms = formsOf(req.term, req.variants);
   for (const line of proof) {
     const form = findForm(line.text, forms);
@@ -82,8 +85,11 @@ function scoreSkill(req: Requirement, r: Resume, proof: ReturnType<typeof proofL
   return { requirement: req, status: "missing", credit: 0, evidence: "Not found" };
 }
 
-function scoreResponsibility(req: Requirement, proof: ReturnType<typeof proofLines>): RequirementResult {
-  const keys = req.keywords.length ? req.keywords : [req.term];
+/** The phrases that would show a requirement: a duty has several, a skill has its name. */
+export const phrasesOf = (req: Requirement) => (req.kind === "responsibility" && req.keywords.length ? req.keywords : [req.term]);
+
+function scoreResponsibility(req: Requirement, proof: ReturnType<typeof proofLines>): Found {
+  const keys = phrasesOf(req);
   const all = proof.map((p) => p.text).join(" | ");
   const found = keys.filter((k) => findForm(all, formsOf(k)));
   const credit = found.length / keys.length;
@@ -95,7 +101,7 @@ function scoreResponsibility(req: Requirement, proof: ReturnType<typeof proofLin
   };
 }
 
-function scoreEducation(req: Requirement, r: Resume): RequirementResult {
+function scoreEducation(req: Requirement, r: Resume): Found {
   if (req.kind === "certification") {
     const text = r.certifications.map((c) => `${c.name} ${c.issuer}`).join(" | ");
     const form = findForm(text, formsOf(req.term, req.variants));
@@ -142,7 +148,7 @@ function scoreStructure(r: Resume): { credit: number; tips: string[] } {
   return { credit: checks.filter(([ok]) => ok).length / checks.length, tips: checks.filter(([ok]) => !ok).map(([, tip]) => tip) };
 }
 
-const skillTip = (x: RequirementResult) =>
+const skillTip = (x: Found) =>
   x.status === "weak"
     ? `${x.requirement.term}: add a bullet that shows where you used it.`
     : `${x.requirement.term}: not in your resume. Add it only if you have the experience.`;
@@ -200,5 +206,13 @@ export function scoreResume(r: Resume, job: Job): Score {
     total += c.credit * max;
     return { key, label: LABELS[key], points: round1(c.credit * max), max: round1(max), active: c.active, tips: c.active ? c.tips : [] };
   });
-  return { total: Math.round(total), categories, requirements, years: { required: job.yearsRequired, found: round1(found) } };
+  const full = (key: CategoryKey) => (raw[key].active ? (WEIGHTS[key] * 100) / activeWeight : 0);
+  const each: Record<Requirement["kind"], number> = {
+    required: full("required") / of("required").length,
+    preferred: full("preferred") / of("preferred").length,
+    responsibility: (full("experience") * (job.yearsRequired ? 2 / 3 : 1)) / resp.length,
+    education: full("education") / edu.length,
+    certification: full("education") / edu.length,
+  };
+  return { total: Math.round(total), categories, requirements: requirements.map((x) => ({ ...x, worth: round1(each[x.requirement.kind] * (1 - x.credit)) })), years: { required: job.yearsRequired, found: round1(found) } };
 }

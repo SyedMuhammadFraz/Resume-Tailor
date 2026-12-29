@@ -23,16 +23,17 @@ export function findClaude(): string | null {
     .at(-1) ?? null;
 }
 
-type Ask = { model: string; system: string; user: string; jsonSchema: unknown; effort: string };
+type Ask = { model: string; system: string; user: string; jsonSchema: unknown; effort: string; webSearch?: boolean };
 export type Answer = { data: unknown } | { problem: string };
 
 /** Asks the Claude Code on this computer, using the account it is signed in to. */
-export async function askLocal({ model, system, user, jsonSchema, effort }: Ask): Promise<Answer> {
+export async function askLocal({ model, system, user, jsonSchema, effort, webSearch }: Ask): Promise<Answer> {
   const bin = findClaude();
   if (!bin) throw new UserError("Claude Code was not found on this computer. Install it and sign in, then restart the app.", 503);
   // No tools, settings or connections: text in a resume or job description cannot make Claude do anything.
+  // Looking for jobs adds web search and nothing else, and those requests never carry the resume.
   const args = [
-    "-p", "--no-session-persistence", "--strict-mcp-config", "--safe-mode", "--tools", "", "--output-format", "json",
+    "-p", "--no-session-persistence", "--strict-mcp-config", "--safe-mode", "--tools", webSearch ? "WebSearch" : "", ...(webSearch ? ["--allowedTools", "WebSearch"] : []), "--output-format", "json",
     "--model", model, "--effort", effort, "--system-prompt", system, "--json-schema", JSON.stringify(jsonSchema),
   ];
   const script = /\.[cm]?js$/.test(bin);

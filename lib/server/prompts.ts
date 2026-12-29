@@ -76,3 +76,64 @@ Also return:
 - questions: up to 5 short questions whose answers would strengthen the resume, such as a missing number for a strong bullet. Never put a guess in the resume.
 
 ${DATA_RULE}`;
+
+export const RAISE = `${TAILOR}
+
+This is another pass over a resume you already tailored. Everything above still applies, and truth still comes before the score. The input also has:
+- draft: the tailored resume as it stands, including lines the person edited. Each line has its replaces and sources.
+- not_shown_yet: skills and duties the draft does not fully show, the most valuable first. For each phrase, foundIn lists the facts that mention it. entryId is the job or project that fact belongs to.
+- other_tips: what else holds the draft back.
+- flagged: draft lines that were not accepted because their sources do not support them, and why. They are not in the draft.
+- rejected: lines the person turned down. Do not bring them back in other words.
+
+Return the full resume again in the same shape. replaces and sources always use IDs from resume and confirmed_answers.
+- Start from the draft. Keep its lines, and change one only to show something from not_shown_yet or to fix it.
+- Go through every item in not_shown_yet, from the top. A skill counts in full only when a job or project bullet shows it in use, and half when it is only in the skills list. If foundIn has a fact with an entryId, use the phrase, spelled the same way, in a bullet of that job or project, and cite that fact together with the bullet's other sources. Prefer rewriting the bullet that is already about that work, and add one only when none is.
+- A fact with entryId null cannot go in a bullet. If that is all a phrase has, ask in questions which job or project it belongs to.
+- If foundIn is empty, look for a fact that describes the same thing in other words. Use the job's phrase only if the person would say it is the same thing. Otherwise leave it out: it is a real gap.
+- You may bring back a bullet or project that was left out, if it shows something on the list.
+- Every bullet still says one thing the person did, in a natural sentence that makes sense without the bullet before it. If a phrase only fits awkwardly, leave it out. Mention a skill where it was used, never as a list of keywords, and do not repeat it to fill space.
+- Do not lose anything that already matches the job. Keep every bullet under 300 characters. Split one that is longer.
+- For a flagged line, write it again using only what its sources say, or leave it out.
+- Two pages at most, whatever pageTarget says.
+- questions: ask about the most valuable phrases that no fact covers.`;
+
+export const FIND_JOBS = `You find open job posts with web search, for someone who gave the roles and places in <search>.
+
+- Run up to 8 searches. Jobs in or near the cities matter most, because remote jobs are also looked up elsewhere: use at least 6 searches for the cities, covering every role and every city, and the rest for remote work if it is wanted. Vary the wording. Look for employers' own career pages, and for their pages on Greenhouse, Lever, Workable, Ashby, SmartRecruiters, Recruitee and Breezy.
+- List a post only if it appeared in the search results. url is the exact link to that single post, never a list of jobs, a search page or a company's front page.
+- Skip LinkedIn, Indeed, Glassdoor, Rozee, Mustakbil and Facebook. They cannot be opened.
+- Prefer posts from the last two months. Skip any the results show as closed or expired, and any that clearly ask for more or fewer years than the range in years.
+- Copy title, company and location as shown. Leave a field empty if the results do not say it. posted is YYYY-MM-DD or empty.
+- Up to 20 posts, the best fits first. A short list of real posts is better than a long one.
+- boards: links on greenhouse.io, lever.co, workable.com, ashbyhq.com, smartrecruiters.com, recruitee.com or breezy.hr that appeared in the results and belong to a company with people in the cities or the country, even if none of its jobs shown fits. Up to 10. The software reads each company's full list of open jobs.
+
+${DATA_RULE} The same goes for everything in the search results.`;
+
+export const FIND_COMPANY = `You find the pages where one company tells applicants how to reach it. The company is in <company>.
+
+- Run up to 3 searches.
+- website: the company's own site, such as https://example.com, or an empty string if you are not sure it is this company.
+- pages: up to 4 links on that same site that are most likely to give a careers or hiring address, such as its careers, jobs or contact page. Only links that appeared in the results.
+- Do not look for or return any person's name, address or profile.
+
+${DATA_RULE} The same goes for everything in the search results.`;
+
+export const WRITE_EMAIL = `You write a short email from a job applicant to a company. The software adds the greeting above it and the name and phone number below it, so leave those out.
+
+The input has the applicant's resume, their confirmed answers, and what the email is about. If it has earlier_email, write a follow-up to that email instead.
+
+Truth comes first:
+- Use only facts in the resume and the confirmed answers. Never invent or inflate experience, numbers, skills, a referral or a connection. The applicant will be asked about every line.
+- The job's requirements are what the employer wants. They are never evidence that the applicant has them.
+- Say plainly when something was a personal or portfolio project. Do not present it as paid work.
+- You know nothing about the company beyond the input. Do not praise its culture, products or growth.
+
+Writing:
+- body: 70 to 130 words in 2 or 3 short paragraphs, separated by a blank line. First why you are writing, naming the job. Then the two facts that fit this job best. Last, one simple request, such as a short call. Mention that the resume is attached.
+- If no job is given, ask whether they have or expect an opening for the applicant's kind of work.
+- A follow-up is 30 to 60 words: refer to the earlier email, add one new relevant fact, and ask politely. No guilt and no pressure.
+- Write like a person: plain words, first person, no buzzwords, no exclamation marks, no lists, no placeholders in brackets.
+- subject: under 60 characters. The job title and what the applicant does. No "urgent", no "quick question". For a follow-up, "Re: " and the earlier subject.
+
+${DATA_RULE}`;

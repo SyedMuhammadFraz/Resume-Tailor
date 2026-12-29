@@ -7,17 +7,19 @@ import { extractText, getDocumentProxy } from "unpdf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as exportFile } from "@/app/api/jobs/[id]/versions/[vid]/export/route";
 import { PUT as saveDecisions } from "@/app/api/jobs/[id]/versions/[vid]/route";
+import { POST as raiseRoute } from "@/app/api/jobs/[id]/versions/[vid]/raise/route";
 import { POST as tailorRoute } from "@/app/api/jobs/[id]/tailor/route";
 import { buildResume } from "@/lib/core/changes";
 import { fileName, layout } from "@/lib/core/layout";
 import { clean } from "@/lib/core/match";
+import { scoreVersion } from "@/lib/core/raise";
 import type { Version } from "@/lib/core/types";
 import { toDocx, toPdf } from "@/lib/server/export";
 import { readResumeFile } from "@/lib/server/extract";
-import { createApplication, deleteApplication, getApplication, listApplications, saveMaster } from "@/lib/server/store";
+import { createApplication, deleteApplication, getApplication, listApplications, saveMaster, updateFacts } from "@/lib/server/store";
 import { parseJob, parseResume, toJob, withIds } from "@/lib/server/tasks";
 import { fakeClaude, type Reply } from "./fake-claude";
-import { job, keepAll, req, resume } from "./fixtures";
+import { fact, job, keepAll, req, resume } from "./fixtures";
 
 let dir: string;
 let close: (() => Promise<unknown>) | null = null;
@@ -273,6 +275,66 @@ describe("an invented skill and an invented number", () => {
     expect((await get(v.id, "pdf")).status).toBe(409);
     expect((await getApplication("job-1")).versions[0].changes).toEqual(v.changes);
     expect(buildResume(v).skills).toHaveLength(6);
+  });
+});
+
+describe("raising the score", () => {
+  const theJob = job([req("required", "GraphQL"), req("required", "Kubernetes"), req("required", "React")]);
+  const raise = async (vid: string, replace: boolean) => {
+    const res = await raiseRoute(new Request("http://localhost/x", { method: "POST", body: JSON.stringify({ replace }) }), { params: Promise.resolve({ id: "job-1", vid }) });
+    return { status: res.status, ...(await res.json()) };
+  };
+  /** Replies in turn. The first is the tailoring itself. */
+  async function start(...replies: ReturnType<typeof keepAll>[]) {
+    const fake = await claude((_, call) => ({ json: replies[Math.min(call, replies.length) - 1] }));
+    await saveMaster(resume());
+    await createApplication({ id: "job-1", createdAt: "2026-01-15", job: theJob, warnings: [], versions: [] });
+    const made = await (await tailorRoute(new Request("http://localhost/x", { method: "POST" }), { params: Promise.resolve({ id: "job-1" }) })).json();
+    return { fake, first: made.versionId as string };
+  }
+  const withBullet = (text: string, sources: string[]) => { const o = keepAll(); o.experience[0].bullets.push({ text, replaces: [], sources, reason: "" }); return o; };
+  const total = (v: Version) => scoreVersion(v, theJob).score.total;
+
+  it("uses an answer given after tailoring, and keeps the version it started from", async () => {
+    const { fake, first } = await start(keepAll(), withBullet("Added a GraphQL endpoint for the dashboard", ["fact-1"]));
+    await updateFacts(() => [fact("GraphQL", "Yes, I added a GraphQL endpoint for the dashboard.", "exp-1")]);
+    const r = await raise(first, false);
+    expect(r.improved).toBe(true);
+    expect(r.application.versions.map((v: Version) => v.id)).toEqual([first, r.versionId]);
+    expect(total(r.application.versions[1])).toBeGreaterThan(total(r.application.versions[0]));
+    const sent = fake.requests[1].messages[0].content;
+    const part = (tag: string) => JSON.parse(sent.match(new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`))![1]);
+    expect(part("not_shown_yet").map((g: any) => [g.asked, g.phrases[0].foundIn])).toEqual([["GraphQL", [{ id: "fact-1", entryId: "exp-1" }]], ["Kubernetes", []]]);
+    expect(part("draft").experience[0].bullets[0]).toEqual({ text: resume().experience[0].bullets[0].text, replaces: ["exp-1-b1"], sources: ["exp-1-b1"] });
+    expect(sent).not.toContain("jordan@example.com");
+
+    // A later pass takes the place of the version made by the one before it.
+    const again = await raise(r.versionId, true);
+    expect(again.improved).toBe(false); // the same reply again adds nothing
+    expect(again.application.versions).toHaveLength(2);
+  });
+  it("never counts an invented skill as an improvement", async () => {
+    const { first } = await start(keepAll(), withBullet("Ran services on Kubernetes", ["exp-1-b1"]));
+    const before = await getApplication("job-1");
+    const r = await raise(first, false);
+    expect(r).toMatchObject({ status: 200, improved: false, versionId: first });
+    expect(await getApplication("job-1")).toEqual(before);
+  });
+  it("replaces only when asked, tells Claude what was turned down, and refuses an unknown version", async () => {
+    const good = withBullet("Added a GraphQL endpoint for the dashboard", ["fact-1"]);
+    const flagged = keepAll();
+    flagged.skills.push({ text: "Kubernetes", replaces: [], sources: ["skill-4"], reason: "" }, { text: "Redis", replaces: [], sources: ["exp-1-b2"], reason: "" });
+    const { fake, first } = await start(flagged, good);
+    await updateFacts(() => [fact("GraphQL", "Yes, I added a GraphQL endpoint for the dashboard.", "exp-1")]);
+    const v = (await getApplication("job-1")).versions[0];
+    await saveDecisions(new Request("http://localhost/x", { method: "PUT", body: JSON.stringify(v.changes.map((c) => ({ id: c.id, text: c.text, state: c.text === "Redis" ? "rejected" : c.state, confirmedText: null }))) }), { params: Promise.resolve({ id: "job-1", vid: first }) });
+    const r = await raise(first, true);
+    expect(r.application.versions.map((x: Version) => x.id)).toEqual([r.versionId]);
+    const sent = fake.requests[1].messages[0].content;
+    expect(sent).toMatch(/<flagged>[^<]*Kubernetes[^<]*Not found in your resume/);
+    expect(sent).toMatch(/<rejected>[^<]*Redis/);
+    expect(sent.match(/<draft>[^<]*/)![0]).not.toMatch(/Kubernetes/);
+    expect((await raise("nope", false)).status).toBe(404);
   });
 });
 

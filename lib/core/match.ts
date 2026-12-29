@@ -71,9 +71,13 @@ function pattern(term: string): RegExp | null {
   return re;
 }
 
+// Many terms are usually looked up in the same text, one after another.
+let last = { raw: "", text: "" };
+const cleaned = (s: string) => (s === last.raw ? last : (last = { raw: s, text: clean(s) })).text;
+
 export function hasTerm(haystack: string, term: string): boolean {
   const re = pattern(term);
-  return re ? re.test(clean(haystack)) : false;
+  return re ? re.test(cleaned(haystack)) : false;
 }
 
 export function aliasesOf(term: string): string[] {

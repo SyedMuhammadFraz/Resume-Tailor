@@ -81,6 +81,13 @@ describe("weights", () => {
     expect(scoreResume(resume(), j)).toEqual(early);
     vi.useRealTimers();
   });
+  it("says how many points each gap is worth, adding up to what is lost", () => {
+    const j = job([req("required", "React"), req("required", "Docker"), req("required", "Kubernetes"), req("preferred", "GraphQL"), req("responsibility", "Testing", { keywords: ["tests", "load time"] })], { yearsRequired: 4 });
+    const s = scoreResume(resume(), j);
+    const lost = s.categories.filter((c) => ["required", "preferred", "experience"].includes(c.key)).reduce((n, c) => n + c.max - c.points, 0);
+    expect(s.requirements.map((r) => r.worth > 0)).toEqual([false, false, true, true, true]);
+    expect(Math.abs(s.requirements.reduce((n, r) => n + r.worth, 0) - lost)).toBeLessThan(0.3);
+  });
   it("explains what would raise a category", () => {
     const s = scoreResume(resume(), job([req("required", "Kubernetes")]));
     expect(s.categories[0].tips[0]).toContain("Kubernetes: not in your resume");

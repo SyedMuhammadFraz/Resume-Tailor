@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildChanges, buildResume, outputProblem, type Line } from "@/lib/core/changes";
+import { buildChanges, buildResume, keepDecisions, outputProblem, type Line } from "@/lib/core/changes";
 import { checkVersion, numbersIn, sourceMap, withoutFlagged } from "@/lib/core/factcheck";
+import { findGaps, isOutdated } from "@/lib/core/raise";
 import { scoreResume } from "@/lib/core/score";
 import type { Fact, Version } from "@/lib/core/types";
 import { fact, job, keepAll, req, resume } from "./fixtures";
@@ -54,6 +55,18 @@ describe("fact check", () => {
     expect(rewrite(line.text, line, [fact("Kubernetes", "Yes, for our tracking services. I ran them.", "exp-1")])).toEqual([]);
     expect(rewrite(line.text, line, [fact("Kubernetes", "Yes. I ran services at home.", null)])).toEqual(["place"]);
   });
+  it("does not take an answer that says no as evidence", () => {
+    const line = (text: string) => ({ text, replaces: [], sources: ["fact-1"] });
+    const check = (text: string, answer: string) => rewrite(text, line(text), [fact("Celery", answer, "exp-1")]);
+    expect(check("Ran background jobs with Celery", "Yes, for our background jobs. I ran them.")).toEqual([]);
+    expect(check("Ran background jobs with Celery", "I ran background jobs with Redis queues. I haven't used it.")).toEqual(["term"]);
+    expect(check("Ran background jobs with Celery", "I haven’t used Celery but I ran background jobs with Redis.")).toEqual(["term"]);
+    expect(check("Ran background jobs with Redis", "I haven't used Celery, but I ran background jobs with Redis.")).toEqual([]);
+    expect(check("Ran background jobs with Celery", "Not only used it, I ran our background jobs on it.")).toEqual([]);
+    expect(check("Ran background jobs", "No, never.")).toEqual(["source"]);
+    // Citing one beside a real fact is harmless.
+    expect(rewrite("Built a tracking dashboard in React", { sources: ["exp-1-b1", "fact-1"] }, [fact("Celery", "No, never.", "exp-1")])).toEqual([]);
+  });
   it("blocks an invented skill, even in lower case", () => {
     expect(kinds(version((o) => { o.skills.push({ text: "Kubernetes", replaces: [], sources: ["exp-1-b1"], reason: "" }); }))).toEqual(["term"]);
     expect(kinds(version((o) => { o.skills.push({ text: "stakeholder management", replaces: [], sources: ["exp-1-b1"], reason: "" }); }))).toEqual(["term"]);
@@ -101,6 +114,51 @@ describe("fact check", () => {
     expect(keys("3x faster")).toEqual(keys("tripled"));
     expect(keys("6 seconds, 99.9%")).toEqual(["6", "99.9%"]);
     expect(keys("AWS S3 and OAuth2")).toEqual([]);
+  });
+});
+
+describe("carrying decisions into a raised version", () => {
+  it("keeps what the person turned down off, and what they confirmed confirmed", () => {
+    const first = version((o) => {
+      o.experience[0].bullets[0].text = "Built a dashboard used by 500 dispatchers";
+      o.skills.push({ text: "Redis", replaces: [], sources: ["exp-1-b2"], reason: "" });
+      o.experience[0].bullets.pop(); // left out
+    });
+    const at = (v: Version, f: (c: Version["changes"][number]) => boolean) => v.changes.find(f)!;
+    const [number, redis, removed] = [at(first, (c) => !!c.text?.includes("500")), at(first, (c) => c.text === "Redis"), at(first, (c) => c.replaces[0] === "exp-1-b2")];
+    Object.assign(number, { state: "accepted", confirmedText: number.text });
+    redis.state = "rejected";
+    removed.state = "rejected";
+    const again = version((o) => {
+      o.experience[0].bullets[0].text = "Built a dashboard used by 500 dispatchers";
+      o.skills.unshift({ text: "Redis", replaces: [], sources: ["exp-1-b2"], reason: "" });
+      o.experience[0].bullets.pop();
+    });
+    const next = { ...again, changes: keepDecisions(again.changes, first.changes) };
+    expect(kinds(next)).toEqual([]);
+    const r = buildResume(next);
+    expect(r.skills.map((s) => s.text)).not.toContain("Redis");
+    expect(r.experience[0].bullets.map((b) => b.text)).toEqual(["Built a dashboard used by 500 dispatchers", "Reduced load time by 40% by caching queries in Redis"]);
+  });
+  it("starts over only when the resume has a job or project the version lacks", () => {
+    const master = resume();
+    expect(isOutdated(version(), master)).toBe(false);
+    expect(isOutdated(version(), { ...master, projects: [] })).toBe(false);
+    master.projects.push({ ...master.projects[0], id: "proj-2" });
+    expect(isOutdated(version(), master)).toBe(true);
+  });
+  it("lists gaps by value, with the facts that mention each", () => {
+    const j = job([req("required", "Redis"), req("preferred", "Docker"), req("required", "PostgreSQL"), req("required", "GraphQL"), req("required", "Kubernetes"), req("responsibility", "Speed", { keywords: ["load time", "caching", "on-call"] })]);
+    const v = version((o) => { o.experience[0].bullets.pop(); }, [fact("On-call", "Yes, I was on-call for the tracking services.", "exp-1"), { ...fact("GraphQL", "Yes, at home.", null), id: "fact-2" }]);
+    const now = buildResume(v);
+    const gaps = findGaps(v, now, scoreResume(now, j));
+    const states = Object.fromEntries(gaps.map((g) => [g.requirement.term, g.state]));
+    // PostgreSQL is only in the skills list, and the GraphQL answer has no job.
+    expect(states).toEqual({ Redis: "ready", GraphQL: "place", Kubernetes: "none", PostgreSQL: "place", Speed: "ready" });
+    expect(gaps.map((g) => g.worth)).toEqual(gaps.map((g) => g.worth).toSorted((a, b) => b - a));
+    const gap = (term: string) => gaps.find((g) => g.requirement.term === term)!;
+    expect(gap("Redis").phrases).toEqual([{ phrase: "Redis", foundIn: [{ id: "exp-1-b2", entryId: "exp-1" }] }]);
+    expect(gap("Speed").phrases.map((p) => p.foundIn.map((f) => f.id))).toEqual([["exp-1-b2"], ["exp-1-b2"], ["fact-1"]]);
   });
 });
 

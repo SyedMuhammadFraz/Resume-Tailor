@@ -3,14 +3,17 @@ import { diffWordsWithSpace } from "diff";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildResume, isKept, originalLines } from "@/lib/core/changes";
 import { checkContext, checkVersion, withoutFlagged, type Issue } from "@/lib/core/factcheck";
+import { findGaps, TARGET, type Gap } from "@/lib/core/raise";
 import { scoreResume } from "@/lib/core/score";
-import type { Application, Change, Version } from "@/lib/core/types";
+import type { Application, Change, Fact, Version } from "@/lib/core/types";
 import { api, messageOf, when } from "./api";
 import { Notice, ScorePanel } from "./ui";
 
-type Props = { app: Application; version: Version; setApp: (a: Application) => void; go: (step: "job" | "review" | "export", vid?: string) => void };
+const GAP: Record<Gap["state"], string> = { ready: "in your facts", place: "say which job or project", none: "not in your facts" };
 
-export function ReviewStep({ app, version, setApp, go }: Props) {
+type Props = { app: Application; version: Version; facts: Fact[]; setApp: (a: Application) => void; onRaise: (versionId: string) => void; go: (step: "job" | "review" | "export", vid?: string) => void };
+
+export function ReviewStep({ app, version, facts, setApp, onRaise, go }: Props) {
   const [changes, setChanges] = useState(version.changes);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "failed">("saved");
   const [error, setError] = useState("");
@@ -22,9 +25,10 @@ export function ReviewStep({ app, version, setApp, go }: Props) {
   const sources = useMemo(() => checkContext(version, app.job).sources, [version, app.job]);
   const issues = useMemo(() => checkVersion(current, app.job), [current, app.job]);
   const before = useMemo(() => scoreResume(version.base, app.job), [version.base, app.job]);
-  const score = useMemo(() => scoreResume(buildResume(withoutFlagged(current, issues)), app.job), [current, issues, app.job]);
+  const built = useMemo(() => buildResume(withoutFlagged(current, issues)), [current, issues]);
+  const score = useMemo(() => scoreResume(built, app.job), [built, app.job]);
   const flagged = Object.keys(issues).length;
-  const gaps = score.requirements.filter((r) => r.status === "missing");
+  const gaps = useMemo(() => findGaps({ base: version.base, facts }, built, score), [version.base, facts, built, score]);
 
   function save(next: Change[]) {
     setSaveState("saving");
@@ -89,7 +93,7 @@ export function ReviewStep({ app, version, setApp, go }: Props) {
               <h3 className="font-semibold">{g.title}</h3>
               <ul className="divide-y divide-line">
                 {g.list.filter((c) => c.text !== "" || c.proposed).map((c) => (
-                  <ChangeRow key={c.id} change={c} original={original} issues={issues[c.id] ?? []} sourceText={c.sources.map((s) => sources.get(s)?.text).filter((s): s is string => !!s)} unsourced={!c.sources.length || c.sources.some((s) => !sources.has(s))} onChange={(patch) => update([c.id], () => patch)} />
+                  <ChangeRow key={c.id} change={c} original={original} issues={issues[c.id] ?? []} sourceText={c.sources.map((s) => sources.get(s)?.shown).filter((s): s is string => !!s)} unsourced={!c.sources.length || c.sources.some((s) => !sources.has(s))} onChange={(patch) => update([c.id], () => patch)} />
                 ))}
               </ul>
             </section>
@@ -98,16 +102,29 @@ export function ReviewStep({ app, version, setApp, go }: Props) {
         <aside className="space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
           <ScorePanel score={score} before={before} />
           <div className="flex flex-col gap-2">
+            {score.total < TARGET && (
+              <div>
+                <button className="btn w-full" disabled={saveState === "failed"} onClick={async () => { if (await pending.current) onRaise(version.id); }}>Raise to {TARGET}+</button>
+                <p className="mt-1 text-center text-xs text-quiet">Uses only facts you have given, and saves the result as a new version.</p>
+              </div>
+            )}
             <button className="btn btn-main" disabled={flagged > 0 || saveState === "failed"} onClick={async () => { if (await pending.current) go("export"); }}>Continue to export</button>
             {open.length > 0 && <button className="btn" onClick={() => update(open.map((c) => c.id), () => ({ state: "accepted" }))}>Accept {open.length} open {open.length === 1 ? "change" : "changes"}</button>}
             <p role="status" className="text-center text-xs text-quiet">{saveState === "saving" ? "Saving" : saveState === "saved" ? "All changes saved" : "Not saved"}</p>
           </div>
           {gaps.length > 0 && (
             <section className="card text-sm">
-              <h3 className="font-semibold">Real gaps</h3>
-              <p className="text-quiet">Nothing you have told the app covers these, so they are not in the resume.</p>
-              <ul className="mt-2 list-disc pl-5">{gaps.map((r) => <li key={r.requirement.id}>{r.requirement.term}</li>)}</ul>
-              <button className="link mt-2" onClick={() => go("job")}>Answer in the gap check</button>
+              <h3 className="font-semibold">What is missing</h3>
+              <p className="text-quiet">Points each would add if a bullet fully showed it.</p>
+              <ul className="mt-2 space-y-1.5">
+                {gaps.map((g) => (
+                  <li key={g.requirement.id} className="flex justify-between gap-3">
+                    <span>{g.requirement.term} <span className="text-quiet">{GAP[g.state]}</span></span>
+                    <span className="tabular-nums text-quiet">+{g.worth}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-quiet"><button className="link" onClick={() => go("job")}>Answer in the gap check</button> if you have done it, and choose where. Only an answer tied to a job or project can go in a bullet. If one is not really part of the job, remove it there.</p>
             </section>
           )}
           {version.questions.length > 0 && (

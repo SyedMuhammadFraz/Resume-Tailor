@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { ContactRecordSchema, type ContactRecord } from "@/lib/core/contacts";
+import { FoundJobSchema, SearchSchema, type FoundJob, type Search } from "@/lib/core/find";
 import { ApplicationSchema, FactSchema, ResumeSchema, type Application, type Fact, type Resume } from "@/lib/core/types";
 import { UserError } from "./errors";
 
@@ -52,6 +54,24 @@ export const updateFacts = (change: (facts: Fact[]) => Fact[]) =>
     await write("facts.json", next);
     return next;
   });
+
+export const getSearch = (): Promise<Search | null> => read("search.json", SearchSchema);
+export const saveSearch = (s: Search) => inTurn("search", () => write("search.json", s));
+
+/** A list kept in one file, changed one step at a time. */
+function list<T extends { id: string }>(file: string, schema: z.ZodType<T>, missing: string) {
+  const all = async (): Promise<T[]> => (await read(file, z.array(schema))) ?? [];
+  const update = (change: (list: T[]) => T[]) => inTurn(file, async () => { const next = change(await all()); await write(file, next); return next; });
+  const get = async (id: string) => { const x = (await all()).find((i) => i.id === id); if (!x) throw new UserError(missing, 404); return x; };
+  const patch = async (id: string, change: (x: T) => T) => {
+    let found: T | null = null;
+    await update((l) => { if (!l.some((x) => x.id === id)) throw new UserError(missing, 404); return l.map((x) => (x.id === id ? (found = change(x)) : x)); });
+    return found!;
+  };
+  return { all, update, get, patch };
+}
+export const foundJobs = list<FoundJob>("found.json", FoundJobSchema, "That job is no longer on your list.");
+export const contacts = list<ContactRecord>("contacts.json", ContactRecordSchema, "Contact not found.");
 
 const jobFile = (id: string) => {
   if (!ID.test(id)) throw new UserError("Job not found.", 404);

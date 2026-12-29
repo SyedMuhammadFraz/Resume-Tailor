@@ -41,3 +41,10 @@ export const TailorSchema = z.object({
   removed: z.array(z.object({ id: z.string(), reason: z.string() })),
   questions: z.array(z.string()),
 });
+
+export const FoundLeadsSchema = z.object({
+  jobs: z.array(z.object({ title: z.string(), company: z.string(), location: z.string(), url: z.string(), posted: z.string() })),
+  boards: z.array(z.string()),
+});
+export const CompanyPagesSchema = z.object({ company: z.string(), website: z.string(), pages: z.array(z.string()) });
+export const EmailSchema = z.object({ subject: z.string(), body: z.string() });
